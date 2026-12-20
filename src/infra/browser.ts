@@ -24,39 +24,94 @@ const DEFAULT_IDLE_BROWSER_TTL_MS = 3 * 60 * 1000;
  * The page title is the fallback signal for proxies that strip the header.
  * Without this check a 403 used to be swallowed as "0 results" by the catalog.
  */
-export async function assertNotChallenged(res: Response | null | undefined, page: Page): Promise<void> {
-  if (!res) return;
+/**
+ * How long a Cloudflare challenge may take to clear by itself before it counts
+ * as a block. `ALZA_CHALLENGE_WAIT_MS`, default 15 s; `0` fails at once.
+ */
+export function challengeWaitMs(): number {
+  const raw = process.env.ALZA_CHALLENGE_WAIT_MS;
+  if (raw === undefined || raw.trim() === "") return 15_000;
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? n : 15_000;
+}
+
+async function isChallengeResponse(res: Response, page: Page): Promise<boolean> {
   const status = res.status();
-  if (status !== 403 && status !== 503) return;
+  if (status !== 403 && status !== 503) return false;
+  const headers = (typeof res.headers === "function" ? res.headers() : {}) ?? {};
+  if (headers["cf-mitigated"]?.toLowerCase() === "challenge") return true;
+  // No challenge header: the title decides, so let the document parse first
+  // (callers check right after the response arrives, before "load").
+  if (typeof page.waitForLoadState === "function") {
+    await page.waitForLoadState("domcontentloaded", { timeout: 10_000 }).catch(() => {});
+  }
+  if (typeof page.title === "function") {
+    const title = await page.title().catch(() => "");
+    if (/just a moment|attention required|ověření|verify you are human/i.test(title)) return true;
+  }
+  return headers["server"]?.toLowerCase() === "cloudflare" && status === 403;
+}
+
+/**
+ * Throws CloudflareChallengeError when `res` is Cloudflare's bot challenge
+ * rather than an Alza page, and otherwise returns the response to read the
+ * page from.
+ *
+ * A managed/JS challenge usually passes by itself in a real Chromium: the
+ * challenge script runs for a few seconds and then loads the requested URL
+ * again. So a challenge first waits up to `waitMs` for that reload and, if it
+ * comes, returns the reload's response; only a challenge that does not clear
+ * is an error. (0.5.0 had no check here and waited for the page's content
+ * instead, which got through these challenges; failing on the first 403 made
+ * every catalog call fail on IPs where they come and go.)
+ */
+export async function assertNotChallenged(
+  res: Response | null | undefined,
+  page: Page,
+  waitMs: number = challengeWaitMs()
+): Promise<Response | null> {
+  if (!res) return null;
+  if (!(await isChallengeResponse(res, page))) return res;
+  const status = res.status();
   const headers = (typeof res.headers === "function" ? res.headers() : {}) ?? {};
   const mitigated = headers["cf-mitigated"]?.toLowerCase();
-  let challenged = mitigated === "challenge";
-  if (!challenged && typeof page.title === "function") {
-    const title = await page.title().catch(() => "");
-    challenged = /just a moment|attention required|ověření|verify you are human/i.test(title);
+  if (waitMs > 0 && typeof page.waitForResponse === "function") {
+    const cleared = await page
+      .waitForResponse(
+        (r) => {
+          const s = r.status();
+          return r.request().isNavigationRequest() && r.frame() === page.mainFrame() && (s < 400 || s === 404);
+        },
+        { timeout: waitMs }
+      )
+      .catch(() => null);
+    if (cleared) {
+      log.info("alza-browser: Cloudflare challenge cleared by itself", { url: page.url(), status: cleared.status() });
+      return cleared;
+    }
   }
-  if (!challenged && headers["server"]?.toLowerCase() === "cloudflare" && status === 403) challenged = true;
-  if (challenged) {
-    throw new CloudflareChallengeError(
-      `Cloudflare bot challenge (HTTP ${status}${mitigated ? `, cf-mitigated: ${mitigated}` : ""}) blocked the headless browser on ${page.url()}. ` +
-        "This machine's IP is being challenged by Alza's bot protection, so the catalog could not be read (this is not an empty result). " +
-        "Options: retry in a few minutes, route through a residential proxy (ALZA_PROXY_URL), or attach alza-mcp-community to your own already-running Chrome (ALZA_CDP_URL), which usually passes."
-    );
-  }
+  throw new CloudflareChallengeError(
+    `Cloudflare bot challenge (HTTP ${status}${mitigated ? `, cf-mitigated: ${mitigated}` : ""}) blocked the headless browser on ${page.url()}` +
+      (waitMs > 0 ? ` and did not clear within ${Math.round(waitMs / 1000)} s` : "") +
+      ". This machine's IP is being challenged by Alza's bot protection, so the catalog could not be read (this is not an empty result). " +
+      "Options: retry in a few minutes, route through a residential proxy (ALZA_PROXY_URL), or attach alza-mcp-community to your own already-running Chrome (ALZA_CDP_URL), which usually passes."
+  );
 }
 
 /**
  * `assertNotChallenged` plus: any other 5xx, 403 or 429 becomes an UpstreamError
  * instead of being read as an Alza page. 404 is left to the caller (it means
- * "unknown product/category" or a legitimate "no results" page).
+ * "unknown product/category" or a legitimate "no results" page). Returns the
+ * response to read the page from (a cleared challenge's reload, see above).
  */
-export async function assertPageOk(res: Response | null | undefined, page: Page): Promise<void> {
-  await assertNotChallenged(res, page);
-  if (!res) return;
-  const status = res.status();
+export async function assertPageOk(res: Response | null | undefined, page: Page): Promise<Response | null> {
+  const final = await assertNotChallenged(res, page);
+  if (!final) return null;
+  const status = final.status();
   if (status >= 500 || status === 403 || status === 429) {
     throw new UpstreamError(status, `${page.url()} answered HTTP ${status} instead of a page (not an empty result). Retry later.`);
   }
+  return final;
 }
 
 /** What Alza's pages last reported for the saved `--login` session. */
@@ -185,8 +240,8 @@ export class AlzaBrowser {
     if (opts.check && (this.signInVersionMs !== savedMs || !this.signIn)) {
       try {
         await this.withPage(async (page) => {
-          const res = await page.goto(`${this.baseUrl}/`, { waitUntil: "domcontentloaded", timeout: PAGE_TIMEOUT_MS });
-          await assertPageOk(res, page);
+          let res = await page.goto(`${this.baseUrl}/`, { waitUntil: "domcontentloaded", timeout: PAGE_TIMEOUT_MS });
+          res = await assertPageOk(res, page);
         });
       } catch (err) {
         checkError = (err as Error)?.message ?? String(err);
