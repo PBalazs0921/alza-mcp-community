@@ -143,8 +143,12 @@ export const CARD_EXTRACTOR_FN = `function(root) {
     var ctas = Array.from(card.querySelectorAll('a, button')).map(function(e) { return (e.textContent || '').replace(/\\u00a0/g, ' ').trim(); });
     // Slovak equivalents (alza.sk, live-verified 2026-10-07): "Do košíka" /
     // "Vybrať variant" = purchasable, standalone "Strážiť" = watch button.
-    if (ctas.some(function(t) { return /Do košíku|Do košíka|Vybrat variantu|Vybrať variant/.test(t); })) inStock = true;
-    else if (ctas.some(function(t) { return t === 'Hlídat' || t === 'Strážiť'; })) inStock = false;
+    // Hungarian (alza.hu, live-verified 2026-12-20): "Kosárba" / "Változat
+    // kiválasztása" = purchasable, standalone "Figyelés" = watch button. The
+    // "Ár/Elérhetőség figyelése" watch link is on every card, so only the exact
+    // "Figyelés" counts.
+    if (ctas.some(function(t) { return /Do košíku|Do košíka|Vybrat variantu|Vybrať variant|Kosárba|Változat kiválasztása/.test(t); })) inStock = true;
+    else if (ctas.some(function(t) { return t === 'Hlídat' || t === 'Strážiť' || t === 'Figyelés'; })) inStock = false;
     // Coupon blocks (alza.sk 2026-10-13): '--discountcode' carries a promo code
     // and the price with it ("Kúpiť s kódom ALZADNI15 88,32 €"); '--applus'
     // carries the AlzaPlus+ member price with an empty code.

@@ -42,7 +42,7 @@ const inputSchema = {
     .boolean()
     .optional()
     .describe(
-      "If true, keep only products purchasable right now (card shows a 'Do košíku'/'Vybrat variantu' (alza.sk: 'Do košíka'/'Vybrať variant') purchase CTA; cards with a 'Hlídat'/'Strážiť' watch button are excluded). Derived from the search card's CTA — for real delivery dates use `get_product`."
+      "If true, keep only products purchasable right now (card shows a 'Do košíku'/'Vybrat variantu' (alza.sk: 'Do košíka'/'Vybrať variant'; alza.hu: 'Kosárba'/'Változat kiválasztása') purchase CTA; cards with a 'Hlídat'/'Strážiť'/'Figyelés' watch button are excluded). Derived from the search card's CTA — for real delivery dates use `get_product`."
     ),
   category_id: z
     .number()
