@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Fixed
+- `search_products` `in_stock: true` dropped every product on alza.hu: the stock signal only knew the Czech and Slovak purchase buttons. It now also reads the Hungarian ones (live-verified 2026-12-20): "Kosárba" / "Változat kiválasztása" = purchasable, a standalone "Figyelés" = watch button.
 - `search_products` on alza.hu returned no prices, so `min_price`/`max_price` excluded every product. `parsePrice` only accepted `,-`, `€` and `Kč` as the currency marker; it now also accepts `Ft` ("349 990 Ft").
 
 ## [0.6.1] — 2026-11-23
