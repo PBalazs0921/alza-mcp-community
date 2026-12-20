@@ -43,17 +43,18 @@ describe("Cloudflare challenge is an error, not an empty catalog result", () => 
   });
 
   it("assertNotChallenged: plain 200 and 404 pass; a 403 from Alza itself is not a challenge", async () => {
-    await expect(assertNotChallenged(fakeRes(200), fakePage("Alza"))).resolves.toBeUndefined();
-    await expect(assertNotChallenged(fakeRes(404), fakePage("Alza"))).resolves.toBeUndefined();
-    await expect(assertNotChallenged(fakeRes(403, { server: "nginx" }), fakePage("Alza"))).resolves.toBeUndefined();
-    await expect(assertNotChallenged(null, fakePage(""))).resolves.toBeUndefined();
+    for (const r of [fakeRes(200), fakeRes(404), fakeRes(403, { server: "nginx" })]) {
+      await expect(assertNotChallenged(r, fakePage("Alza"))).resolves.toBe(r);
+    }
+    await expect(assertNotChallenged(null, fakePage(""))).resolves.toBeNull();
   });
 
   it("assertPageOk: 5xx/429/non-challenge 403 are upstream errors, 404 is left to the caller", async () => {
     await expect(assertPageOk(fakeRes(502), fakePage("Alza"))).rejects.toBeInstanceOf(UpstreamError);
     await expect(assertPageOk(fakeRes(429), fakePage("Alza"))).rejects.toBeInstanceOf(UpstreamError);
     await expect(assertPageOk(fakeRes(403, { server: "nginx" }), fakePage("Alza"))).rejects.toBeInstanceOf(UpstreamError);
-    await expect(assertPageOk(fakeRes(404), fakePage("Alza"))).resolves.toBeUndefined();
+    const notFound = fakeRes(404);
+    await expect(assertPageOk(notFound, fakePage("Alza"))).resolves.toBe(notFound);
   });
 
   it("search fails with the challenge error and its remedies instead of 0 results", async () => {

@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Fixed
+- Catalog tools failed on the first Cloudflare challenge, even when it would have cleared by itself: a managed challenge in the managed Chromium usually passes within seconds and loads the requested page again, which 0.5.0 (no check, it waited for the content) got through. A challenge now waits up to `ALZA_CHALLENGE_WAIT_MS` (default 15 s) for that reload and reads the reloaded page; only a challenge that does not clear is the `CloudflareChallengeError`. The search page is checked as soon as the response arrives instead of after "load", so the reload is not missed.
 - `search_products` on alza.hu returned no prices, so `min_price`/`max_price` excluded every product. `parsePrice` only accepted `,-`, `€` and `Kč` as the currency marker; it now also accepts `Ft` ("349 990 Ft").
 
 ## [0.6.1] — 2026-11-23
